@@ -1,7 +1,7 @@
 # FLOWER GARDEN 
 
 # - can pinch to plant flower
-# - can hold pincha and grah to plant many flowers
+# - can hold pincha and drag to plant many flowers
 # - higher on screen - higher sound for flower
 # - rock gest hold 0.7s to clear the flowers
 # - 5fingures palm: a little cloud rains and the flowers under it grow bigger
