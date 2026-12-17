@@ -1,43 +1,30 @@
-# FLOWER GARDEN 
 
-# - can pinch to plant flower
-# - can hold pincha and drag to plant many flowers
-# - higher on screen - higher sound for flower
-# - rock gest hold 0.7s to clear the flowers
-# - 5fingures palm: a little cloud rains and the flowers under it grow bigger
-# - okay gest: a pastel rainbow appears
-# - M = mute, S = show/hide hand skeleton, Q or Esc = quit
+# flower garden - pinch to plant, rock(hold) to clear, palm = cutecloud+rain, ok = rainbow
+# m mute, s skeleton, q/esc quit
 
-import math
-import os
-import random
-import subprocess
-import sys
-import tempfile
-import time
-import wave
-import cv2
-import mediapipe as mp
-import numpy as np
+import math, os, random, subprocess, sys, tempfile, time, wave
+import cv2, mediapipe as mp, numpy as np
 
 mp_hands = mp.solutions.hands
-mp_draw = mp.solutions.drawing_utils
+mp_draw  = mp.solutions.drawing_utils
 
 WIN = "Flower Garden"
-PINCH_ON = 0.30      
-PINCH_OFF = 0.45     
-SPACING = 46         
-MAX_FLOWERS = 150   
-ROCK_HOLD = 0.7       
-TINT = (245, 225, 255) 
-TINT_AMOUNT = 0.28   
-MIN_SOUND_GAP = 0.07 
-RAIN_RATE = 140    
-RAIN_HOLD = 0.25  
-OK_HOLD = 0.3      
+
+PINCH_ON  = 0.30
+PINCH_OFF = 0.45
+SPACING   = 46
+MAX_FLOWERS = 150
+ROCK_HOLD = 0.7
+TINT = (245, 225, 255)
+TINT_AMOUNT = 0.28
+MIN_SOUND_GAP = 0.07
+RAIN_RATE = 140
+RAIN_HOLD = 0.25
+OK_HOLD   = 0.3
+
 RAINBOW = [(186, 179, 255), (186, 223, 255), (186, 255, 255),
-           (201, 255, 186), (255, 225, 186), (255, 186, 212)]  
-DROP = (255, 215, 170)  
+           (201, 255, 186), (255, 225, 186), (255, 186, 212)]
+DROP = (255, 215, 170)
 
 PETALS = [
     (203, 192, 255),   # pink
@@ -49,27 +36,29 @@ PETALS = [
     (245, 235, 255),   # blush white
 ]
 CENTERS = [(150, 225, 255), (170, 235, 255), (160, 215, 255)]
-STEM = (160, 215, 150)
-LEAF = (185, 235, 180)
-FACE = (90, 70, 110)
+STEM  = (160, 215, 150)
+LEAF  = (185, 235, 180)
+FACE  = (90, 70, 110)
 BLUSH = (190, 185, 255)
-SPARK = [(255, 255, 255), (203, 192, 255), (185, 245, 255), (255, 200, 221), (220, 255, 190)]
+SPARK = [(255, 255, 255), (203, 192, 255), (185, 245, 255),
+         (255, 200, 221), (220, 255, 190)]
 
 
-def clamp(v, lo=0.0, hi=1.0):
+def clip(v, lo=0.0, hi=1.0):
     return lo if v < lo else hi if v > hi else v
 
 
-def ease(t):
-    t = clamp(t)
+def smooth(t):
+    t = clip(t)
     return t * t * (3 - 2 * t)
 
 
-def shade(c, k):
+def dim(c, k):
     return (int(c[0] * k), int(c[1] * k), int(c[2] * k))
 
+
 SR = 22050
-NOTES = [523.25, 587.33, 659.25, 783.99, 880.00, 1046.50]  #C D E G A C 
+NOTES = [523.25, 587.33, 659.25, 783.99, 880.00, 1046.50]  #C D E G A C
 
 
 def make_note(freq, dur=0.9):
@@ -99,10 +88,12 @@ class Sound:
         self.last = 0.0
         self.procs = []
         self.note_files = []
+
         for i, f in enumerate(NOTES):
             p = os.path.join(self.dir, "note%d.wav" % i)
             save_wav(make_note(f), p)
             self.note_files.append(p)
+
         down = NOTES[::-1]
         step = 0.09
         total = np.zeros(int((step * len(down) + 0.7) * SR))
@@ -112,6 +103,8 @@ class Sound:
             total[s:s + len(n)] += n
         self.clear_file = os.path.join(self.dir, "clear.wav")
         save_wav(total * 0.8, self.clear_file)
+
+        # rainbow = rising arpeggio
         up = np.zeros(int((0.07 * len(NOTES) + 0.9) * SR))
         for i, f in enumerate(NOTES):
             n = make_note(f, 0.8)
@@ -119,7 +112,6 @@ class Sound:
             up[s0:s0 + len(n)] += n
         self.rainbow_file = os.path.join(self.dir, "rainbow.wav")
         save_wav(up * 0.7, self.rainbow_file)
-
 
         def fade(x, secs):
             n_ = int(secs * SR)
@@ -130,14 +122,15 @@ class Sound:
         def box(x, k):
             return np.convolve(x, np.ones(k) / k, mode="same")
 
+
         self.rain_files = []
         for seed in (1, 2):
             g = np.random.default_rng(seed)
             n = int(1.0 * SR)
             noise = g.standard_normal(n)
-            hiss = box(noise, 3) - box(noise, 60)          
+            hiss = box(noise, 3) - box(noise, 60)
             drips = np.zeros(n)
-            for pos in g.integers(0, n - 300, 45):       
+            for pos in g.integers(0, n - 300, 45):
                 m_ = np.arange(240)
                 drips[pos:pos + 240] += g.standard_normal(240) * np.exp(-m_ / (0.003 * SR))
             sig = hiss * 0.5 + drips * 0.5
@@ -145,8 +138,6 @@ class Sound:
             path = os.path.join(self.dir, "rain%d.wav" % seed)
             save_wav(sig, path)
             self.rain_files.append(path)
-
-
 
         self.plink_files = []
         for i, f in enumerate((1318.5, 1568.0, 1760.0, 2093.0)):
@@ -161,32 +152,35 @@ class Sound:
             path = os.path.join(self.dir, "twinkle%d.wav" % i)
             save_wav(make_note(f, 0.6) * 0.8, path)
             self.twinkle_files.append(path)
+
         t = np.arange(int(2.5 * SR)) / SR
         pad = sum(np.sin(2 * np.pi * f * t) for f in (523.25, 659.25, 783.99, 1046.5)) / 4
-        pad = pad * (0.75 + 0.25 * np.sin(2 * np.pi * 5 * t)) * 0.4    
+        pad = pad * (0.75 + 0.25 * np.sin(2 * np.pi * 5 * t)) * 0.4
         self.pad_file = os.path.join(self.dir, "pad.wav")
         save_wav(fade(pad, 0.5), self.pad_file)
 
-        self._rain_next = 0.0
-        self._rain_i = 0
+        self._rain_next  = 0.0
+        self._rain_i     = 0
         self._plink_next = 0.0
-        self._pad_next = 0.0
+        self._pad_next   = 0.0
         self._twinkle_last = 0.0
 
     def _play(self, path, vol=0.6):
         if self.muted:
             return
-        self.procs = [p for p in self.procs if p.poll() is None]  
+        self.procs = [p for p in self.procs if p.poll() is None]
         try:
             if sys.platform == "darwin":
-                self.procs.append(subprocess.Popen(["afplay", "-v", str(vol), path],
-                                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+                self.procs.append(subprocess.Popen(
+                    ["afplay", "-v", str(vol), path],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
             elif sys.platform == "win32":
                 import winsound
                 winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC)
             else:
-                self.procs.append(subprocess.Popen(["aplay", "-q", path],
-                                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+                self.procs.append(subprocess.Popen(
+                    ["aplay", "-q", path],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
         except OSError:
             pass
 
@@ -195,7 +189,7 @@ class Sound:
         if now - self.last < MIN_SOUND_GAP:
             return
         self.last = now
-        idx = int(clamp(1 - y_frac) * len(NOTES)) + random.choice([-1, 0, 0, 1])
+        idx = int(clip(1 - y_frac) * len(NOTES)) + random.choice([-1, 0, 0, 1])
         idx = max(0, min(len(NOTES) - 1, idx))
         self._play(self.note_files[idx])
 
@@ -212,7 +206,7 @@ class Sound:
         if now >= self._rain_next:
             self._play(self.rain_files[self._rain_i % 2], 0.5)
             self._rain_i += 1
-            self._rain_next = now + 0.75    
+            self._rain_next = now + 0.75
         if now >= self._plink_next:
             self._play(random.choice(self.plink_files), 0.35)
             self._plink_next = now + random.uniform(0.2, 0.6)
@@ -230,9 +224,8 @@ class Sound:
         self._play(random.choice(self.twinkle_files), 0.4)
 
 
-#[x,y,vx,vy,age,life,size,color]
-sparkles = []  
-
+# sparkle = [x, y, vx, vy, age, life, size, color]
+sparkles = []
 
 
 def spawn_sparkles(x, y, n, speed=60):
@@ -240,7 +233,8 @@ def spawn_sparkles(x, y, n, speed=60):
         a = random.uniform(0, 6.28)
         v = random.uniform(15, speed)
         sparkles.append([x, y, math.cos(a) * v, math.sin(a) * v - 15, 0.0,
-                         random.uniform(0.6, 1.2), random.uniform(4, 8), random.choice(SPARK)])
+                         random.uniform(0.6, 1.2), random.uniform(4, 8),
+                         random.choice(SPARK)])
 
 
 def update_draw_sparkles(frame, dt):
@@ -284,71 +278,84 @@ class Flower:
     def scale(self, t):
         if self.death is None:
             return 1.0
-        return 1 - ease((t - self.death) / 0.6)
+        return 1 - smooth((t - self.death) / 0.6)
 
     def draw(self, frame, t):
         k = self.scale(t)
-        wet = ease(self.water / 3.0)  
+        wet = smooth(self.water / 3.0)
         age = t - self.birth
-        stem_g = ease(age / 1.2) * k
-        bloom = ease((age - 0.8) / 1.4) * k
+        stem_g = smooth(age / 1.2) * k
+        bloom = smooth((age - 0.8) / 1.4) * k
         sway = 4 * math.sin(t * 1.6 + self.phase) * stem_g
 
         x0, y0 = self.x, self.y
-        top = (x0 + self.bend * stem_g + sway, y0 - self.h * (1 + 0.2 * wet) * stem_g)
-        ctrl = (x0 + self.bend * 1.6 * stem_g, y0 - self.h * (1 + 0.2 * wet) * 0.5 * stem_g)
+        top = (x0 + self.bend * stem_g + sway,
+               y0 - self.h * (1 + 0.2 * wet) * stem_g)
+        ctrl = (x0 + self.bend * 1.6 * stem_g,
+                y0 - self.h * (1 + 0.2 * wet) * 0.5 * stem_g)
         self.top = top
 
         def bez(u):
             a, b, c = (1 - u) ** 2, 2 * u * (1 - u), u * u
-            return (a * x0 + b * ctrl[0] + c * top[0], a * y0 + b * ctrl[1] + c * top[1])
+            return (a * x0 + b * ctrl[0] + c * top[0],
+                    a * y0 + b * ctrl[1] + c * top[1])
 
         pts = [bez(i / 12) for i in range(13)]
         for a, b in zip(pts, pts[1:]):
-            cv2.line(frame, (int(a[0]), int(a[1])), (int(b[0]), int(b[1])), STEM, 3, cv2.LINE_AA)
+            cv2.line(frame, (int(a[0]), int(a[1])),
+                     (int(b[0]), int(b[1])), STEM, 3, cv2.LINE_AA)
 
         if stem_g > 0.5:
-            lg = ease((stem_g - 0.5) / 0.5)
+            lg = smooth((stem_g - 0.5) / 0.5)
             for u, side in ((0.35, -1), (0.62, 1)):
                 px, py = bez(u)
                 ln = max(1, int(14 * lg))
-                cv2.ellipse(frame, (int(px + side * ln * 0.8), int(py)), (ln, max(1, ln // 2)),
-                            side * -25, 0, 360, LEAF, -1, cv2.LINE_AA)
+                cv2.ellipse(frame, (int(px + side * ln * 0.8), int(py)),
+                            (ln, max(1, ln // 2)), side * -25, 0, 360,
+                            LEAF, -1, cv2.LINE_AA)
 
         tx, ty = int(top[0]), int(top[1])
         if bloom <= 0:
             if stem_g > 0.3:
-                cv2.circle(frame, (tx, ty), max(1, int(3 + 3 * stem_g)), self.color, -1, cv2.LINE_AA)
+                cv2.circle(frame, (tx, ty), max(1, int(3 + 3 * stem_g)),
+                           self.color, -1, cv2.LINE_AA)
             return
 
         R = self.r * bloom * (1 + 0.35 * wet)
         if R < 2:
             return
         spin = self.rot + 25 * (1 - bloom) + sway
-        outline = shade(self.color, 0.88)
+        outline = dim(self.color, 0.88)
         for i in range(self.n):
             ang = spin + i * 360.0 / self.n
             rad = math.radians(ang)
             cx = tx + math.cos(rad) * R * 0.62
             cy = ty + math.sin(rad) * R * 0.62
-            axes = (max(1, int(R * 0.58)), max(1, int(R * 0.40)))   
-            cv2.ellipse(frame, (int(cx), int(cy)), axes, ang, 0, 360, self.color, -1, cv2.LINE_AA)
-            cv2.ellipse(frame, (int(cx), int(cy)), axes, ang, 0, 360, outline, 1, cv2.LINE_AA)
+            axes = (max(1, int(R * 0.58)), max(1, int(R * 0.40)))
+            cv2.ellipse(frame, (int(cx), int(cy)), axes, ang, 0, 360,
+                        self.color, -1, cv2.LINE_AA)
+            cv2.ellipse(frame, (int(cx), int(cy)), axes, ang, 0, 360,
+                        outline, 1, cv2.LINE_AA)
 
         c = max(1, int(R * 0.42))
         cv2.circle(frame, (tx, ty), c, self.center, -1, cv2.LINE_AA)
-        if c >= 6 and bloom > 0.6:           # little kawaii face
+        if c >= 6 and bloom > 0.6:
             e = max(1, int(c * 0.14))
-            cv2.circle(frame, (int(tx - c * 0.38), int(ty - c * 0.08)), e, FACE, -1, cv2.LINE_AA)
-            cv2.circle(frame, (int(tx + c * 0.38), int(ty - c * 0.08)), e, FACE, -1, cv2.LINE_AA)
-            cv2.ellipse(frame, (tx, int(ty + c * 0.12)), (max(1, int(c * 0.26)), max(1, int(c * 0.20))),
+            cv2.circle(frame, (int(tx - c * 0.38), int(ty - c * 0.08)),
+                       e, FACE, -1, cv2.LINE_AA)
+            cv2.circle(frame, (int(tx + c * 0.38), int(ty - c * 0.08)),
+                       e, FACE, -1, cv2.LINE_AA)
+            cv2.ellipse(frame, (tx, int(ty + c * 0.12)),
+                        (max(1, int(c * 0.26)), max(1, int(c * 0.20))),
                         0, 20, 160, FACE, 1, cv2.LINE_AA)
             b = max(1, int(c * 0.17))
-            cv2.circle(frame, (int(tx - c * 0.66), int(ty + c * 0.22)), b, BLUSH, -1, cv2.LINE_AA)
-            cv2.circle(frame, (int(tx + c * 0.66), int(ty + c * 0.22)), b, BLUSH, -1, cv2.LINE_AA)
+            cv2.circle(frame, (int(tx - c * 0.66), int(ty + c * 0.22)),
+                       b, BLUSH, -1, cv2.LINE_AA)
+            cv2.circle(frame, (int(tx + c * 0.66), int(ty + c * 0.22)),
+                       b, BLUSH, -1, cv2.LINE_AA)
 
 
-# this is because I had a problem that the camera opens 
+# this is because I had a problem that the camera opens
 # behind the window of the vscode if its not full size
 def bring_to_front():
     if sys.platform != "darwin":
@@ -356,7 +363,7 @@ def bring_to_front():
     script = ('tell application "System Events" to set frontmost of '
               '(first process whose unix id is %d) to true' % os.getpid())
     subprocess.Popen(["osascript", "-e", script],
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) 
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def pix(hand, i, w, h):
@@ -373,7 +380,8 @@ def extended(hand, tip, pip, w, h, k=1.15):
 
 def is_rock(hand, w, h):
     return (extended(hand, 8, 6, w, h) and extended(hand, 20, 18, w, h)
-            and not extended(hand, 12, 10, w, h) and not extended(hand, 16, 14, w, h))
+            and not extended(hand, 12, 10, w, h)
+            and not extended(hand, 16, 14, w, h))
 
 
 def hand_size(hand, w, h):
@@ -386,19 +394,21 @@ def is_ok(hand, w, h):
     (tx, ty), (ix, iy) = pix(hand, 4, w, h), pix(hand, 8, w, h)
     if math.hypot(tx - ix, ty - iy) / s_ > PINCH_ON + 0.05:
         return False
-    return all(extended(hand, tip, pip, w, h, 1.3) for tip, pip in ((12, 10), (16, 14), (20, 18)))
+    return all(extended(hand, tip, pip, w, h, 1.3)
+               for tip, pip in ((12, 10), (16, 14), (20, 18)))
 
 
 def is_open_palm(hand, w, h):
     s_ = hand_size(hand, w, h)
-    if not all(extended(hand, tip, pip, w, h, 1.3) for tip, pip in ((8, 6), (12, 10), (16, 14), (20, 18))):
+    if not all(extended(hand, tip, pip, w, h, 1.3)
+               for tip, pip in ((8, 6), (12, 10), (16, 14), (20, 18))):
         return False
     (tx, ty), (px, py) = pix(hand, 4, w, h), pix(hand, 17, w, h)
     return math.hypot(tx - px, ty - py) > 0.9 * s_
 
 
- #[x,y,speed,length]
-raindrops = [] 
+# raindrop = [x, y, speed, length]
+raindrops = []
 
 
 def spawn_rain(cx, cy, spread, dt):
@@ -406,8 +416,10 @@ def spawn_rain(cx, cy, spread, dt):
     for _ in range(n):
         if len(raindrops) > 900:
             break
-        raindrops.append([cx + random.uniform(-0.9, 0.9) * spread, cy + random.uniform(0, 12),
-                          random.uniform(420, 680), random.uniform(8, 16)])
+        raindrops.append([cx + random.uniform(-0.9, 0.9) * spread,
+                          cy + random.uniform(0, 12),
+                          random.uniform(420, 680),
+                          random.uniform(8, 16)])
 
 
 def update_draw_rain(frame, dt, h):
@@ -424,19 +436,27 @@ def update_draw_rain(frame, dt, h):
 
 def draw_cloud(frame, cx, cy, s, t):
     cy = cy + 3 * math.sin(t * 2.0)
-    puffs = [(-0.9, 0.15, 0.55), (-0.4, -0.15, 0.75), (0.25, -0.2, 0.8), (0.85, 0.1, 0.55), (0.0, 0.2, 0.7)]
-    for dx, dy, r in puffs:  
-        cv2.circle(frame, (int(cx + dx * s), int(cy + dy * s)), int(r * s) + 2, (240, 215, 205), -1, cv2.LINE_AA)
+    puffs = [(-0.9, 0.15, 0.55), (-0.4, -0.15, 0.75), (0.25, -0.2, 0.8),
+             (0.85, 0.1, 0.55), (0.0, 0.2, 0.7)]
     for dx, dy, r in puffs:
-        cv2.circle(frame, (int(cx + dx * s), int(cy + dy * s)), int(r * s), (255, 250, 250), -1, cv2.LINE_AA)
+        cv2.circle(frame, (int(cx + dx * s), int(cy + dy * s)),
+                   int(r * s) + 2, (240, 215, 205), -1, cv2.LINE_AA)
+    for dx, dy, r in puffs:
+        cv2.circle(frame, (int(cx + dx * s), int(cy + dy * s)),
+                   int(r * s), (255, 250, 250), -1, cv2.LINE_AA)
     e = max(1, int(s * 0.07))
-    cv2.circle(frame, (int(cx - 0.28 * s), int(cy + 0.10 * s)), e, FACE, -1, cv2.LINE_AA)
-    cv2.circle(frame, (int(cx + 0.28 * s), int(cy + 0.10 * s)), e, FACE, -1, cv2.LINE_AA)
-    cv2.ellipse(frame, (int(cx), int(cy + 0.22 * s)), (max(1, int(s * 0.14)), max(1, int(s * 0.10))),
+    cv2.circle(frame, (int(cx - 0.28 * s), int(cy + 0.10 * s)),
+               e, FACE, -1, cv2.LINE_AA)
+    cv2.circle(frame, (int(cx + 0.28 * s), int(cy + 0.10 * s)),
+               e, FACE, -1, cv2.LINE_AA)
+    cv2.ellipse(frame, (int(cx), int(cy + 0.22 * s)),
+                (max(1, int(s * 0.14)), max(1, int(s * 0.10))),
                 0, 20, 160, FACE, 1, cv2.LINE_AA)
     b = max(1, int(s * 0.08))
-    cv2.circle(frame, (int(cx - 0.52 * s), int(cy + 0.22 * s)), b, BLUSH, -1, cv2.LINE_AA)
-    cv2.circle(frame, (int(cx + 0.52 * s), int(cy + 0.22 * s)), b, BLUSH, -1, cv2.LINE_AA)
+    cv2.circle(frame, (int(cx - 0.52 * s), int(cy + 0.22 * s)),
+               b, BLUSH, -1, cv2.LINE_AA)
+    cv2.circle(frame, (int(cx + 0.52 * s), int(cy + 0.22 * s)),
+               b, BLUSH, -1, cv2.LINE_AA)
 
 
 def draw_rainbow(frame, a):
@@ -448,8 +468,9 @@ def draw_rainbow(frame, a):
     cx, cy = w // 2, int(h * 0.98)
     rx0, ry0 = int(w * 0.62), int(h * 0.80)
     for i, c in enumerate(RAINBOW):
-        cv2.ellipse(ov, (cx, cy), (max(1, rx0 - i * bw), max(1, ry0 - i * bw)), 0, 180, 360,
-                    c, bw + 1, cv2.LINE_AA)
+        cv2.ellipse(ov, (cx, cy),
+                    (max(1, rx0 - i * bw), max(1, ry0 - i * bw)),
+                    0, 180, 360, c, bw + 1, cv2.LINE_AA)
     al = 0.55 * a
     cv2.addWeighted(ov, al, frame, 1 - al, 0, frame)
 
@@ -465,6 +486,7 @@ def hand_keys(result):
         keys.append(lab)
     return keys
 
+
 def main():
     cap = cv2.VideoCapture(0)
     if not cap.isOpened():
@@ -476,11 +498,12 @@ def main():
     fronted = False
     show_skeleton = True
     flowers = []
-    states = {}            
+    states = {}
     t0 = time.time()
     prev_t = 0.0
     tint_layer = None
     rainbow, rainbow_on = 0.0, False
+
 
     lm_style = mp_draw.DrawingSpec(color=(255, 200, 221), thickness=2, circle_radius=2)
     cn_style = mp_draw.DrawingSpec(color=(255, 255, 255), thickness=1)
@@ -495,7 +518,7 @@ def main():
             frame = cv2.flip(frame, 1)  # mirror, like a selfie camera
             h, w = frame.shape[:2]
             t = time.time() - t0
-            dt = clamp(t - prev_t, 0.0, 0.1)
+            dt = clip(t - prev_t, 0.0, 0.1)
             prev_t = t
 
             result = hands.process(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
@@ -503,17 +526,20 @@ def main():
             # pastel tint over the camera
             if tint_layer is None or tint_layer.shape != frame.shape:
                 tint_layer = np.full_like(frame, TINT)
-            frame = cv2.addWeighted(frame, 1 - TINT_AMOUNT, tint_layer, TINT_AMOUNT, 0)
+            frame = cv2.addWeighted(frame, 1 - TINT_AMOUNT,
+                                    tint_layer, TINT_AMOUNT, 0)
 
-            cursors, progress = [], []
+            cursors, rings = [], []
             rain_src, ok_now = [], False
             present = set()
+
             if result.multi_hand_landmarks:
                 keys = hand_keys(result)
                 for key, hand in zip(keys, result.multi_hand_landmarks):
                     present.add(key)
-                    st = states.setdefault(key, {"pinch": False, "last": None, "rock": None, "fired": False,
-                                                      "ok": None, "palm": None})
+                    st = states.setdefault(key, {"pinch": False, "last": None,
+                                                 "rock": None, "fired": False,
+                                                 "ok": None, "palm": None})
 
                     thx, thy = pix(hand, 4, w, h)
                     ixx, ixy = pix(hand, 8, w, h)
@@ -523,13 +549,12 @@ def main():
                     px, py = (thx + ixx) / 2, (thy + ixy) / 2
                     ratio = math.hypot(thx - ixx, thy - ixy) / size
 
+                    ok_sign  = is_ok(hand, w, h)
+                    palmish  = (not ok_sign) and is_open_palm(hand, w, h)
 
-
-                    ok_sign = is_ok(hand, w, h)
-                    palm_open = (not ok_sign) and is_open_palm(hand, w, h)
                     if not ok_sign:
                         st["ok"] = None
-                    if not palm_open:
+                    if not palmish:
                         st["palm"] = None
 
                     if ok_sign:
@@ -539,7 +564,7 @@ def main():
                             ok_now = True
                         st["pinch"], st["last"] = False, None
                         st["rock"], st["fired"] = None, False
-                    elif palm_open:
+                    elif palmish:
                         if st["palm"] is None:
                             st["palm"] = t
                         if t - st["palm"] >= RAIN_HOLD:
@@ -548,7 +573,6 @@ def main():
                             rain_src.append((tipx, tipy - cs - 14, cs))
                         st["pinch"], st["last"] = False, None
                         st["rock"], st["fired"] = None, False
-
                     elif is_rock(hand, w, h):
                         if st["rock"] is None:
                             st["rock"] = t
@@ -561,11 +585,10 @@ def main():
                                     f.death = t
                                     spawn_sparkles(f.top[0], f.top[1], 3)
                         elif not st["fired"]:
-                            progress.append((mdx, mdy, prog))
+                            rings.append((mdx, mdy, prog))
                         st["pinch"], st["last"] = False, None
                     else:
                         st["rock"], st["fired"] = None, False
-
 
                         if not st["pinch"] and ratio < PINCH_ON:
                             st["pinch"], st["last"] = True, None
@@ -574,7 +597,8 @@ def main():
 
                         if st["pinch"]:
                             last = st["last"]
-                            if last is None or math.hypot(px - last[0], py - last[1]) > SPACING:
+                            if last is None or math.hypot(px - last[0],
+                                                          py - last[1]) > SPACING:
                                 flowers.append(Flower(px, py, t))
                                 st["last"] = (px, py)
                                 sound.plant(py / h)
@@ -585,13 +609,15 @@ def main():
                         cursors.append((px, py, st["pinch"]))
 
                     if show_skeleton:
-                        mp_draw.draw_landmarks(frame, hand, mp_hands.HAND_CONNECTIONS, lm_style, cn_style)
+                        mp_draw.draw_landmarks(frame, hand,
+                                               mp_hands.HAND_CONNECTIONS,
+                                               lm_style, cn_style)
 
             for key in list(states):
                 if key not in present:
                     del states[key]
 
-            # rainbow (OK sign)
+
             if ok_now and not rainbow_on:
                 sound.rainbow()
             rainbow_on = ok_now
@@ -605,7 +631,7 @@ def main():
                     spawn_sparkles(pick.top[0], pick.top[1], 3, 45)
                     sound.twinkle()
 
-            # rain water the flowers under each cloud
+
             for cx, cy, cs in rain_src:
                 spawn_rain(cx, cy + 0.5 * cs, cs, dt)
                 for f in flowers:
@@ -627,15 +653,18 @@ def main():
             update_draw_sparkles(frame, dt)
 
             for px, py, pinching in cursors:
-                cv2.circle(frame, (int(px), int(py)), 14, (255, 240, 250), -1 if pinching else 2, cv2.LINE_AA)
-            for mx, my, prog in progress:
-                cv2.ellipse(frame, (int(mx), int(my)), (36, 36), -90, 0, int(360 * clamp(prog)),
-                            (203, 160, 255), 4, cv2.LINE_AA)
+                cv2.circle(frame, (int(px), int(py)), 14,
+                           (255, 240, 250), -1 if pinching else 2, cv2.LINE_AA)
+            for mx, my, prog in rings:
+                cv2.ellipse(frame, (int(mx), int(my)), (36, 36), -90, 0,
+                            int(360 * clip(prog)), (203, 160, 255), 4, cv2.LINE_AA)
 
             hint = "pinch plant | rock clear | palm rain | OK rainbow | M %s | Q quit" % (
                 "unmute" if sound.muted else "mute")
-            cv2.putText(frame, hint, (13, h - 13), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (130, 100, 150), 1, cv2.LINE_AA)
-            cv2.putText(frame, hint, (12, h - 14), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA)
+            cv2.putText(frame, hint, (13, h - 13), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.45, (130, 100, 150), 1, cv2.LINE_AA)
+            cv2.putText(frame, hint, (12, h - 14), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.45, (255, 255, 255), 1, cv2.LINE_AA)
 
             cv2.imshow(WIN, frame)
 
